@@ -6,6 +6,7 @@ import re
 import warnings
 from random import SystemRandom
 from string import ascii_letters, digits
+from typing import Optional
 from urllib.parse import urljoin
 
 import pgpy
@@ -114,10 +115,13 @@ class Yopass:
 
         Returns:
             str: secret identifier
+
+        Throws:
+            Exception: if secret cannot be created
         """
         expiry_dict = {"1h": 3600, "1d": 86400, "1w": 604800}
         if expiration not in expiry_dict:
-            return ""
+            raise Exception(f"Invalid expiration '{expiration}': expected one of: {expiry_dict.keys()}")
         cipher = pgpy.constants.SymmetricKeyAlgorithm.AES256
         secret = pgpy.PGPMessage.new(message=message).encrypt(
             passphrase=password, cipher=cipher
@@ -141,10 +145,10 @@ class Yopass:
             )
             response.raise_for_status()
             return response.json().get("message", "")
-        except requests.exceptions.RequestException as _:
-            return ""
+        except requests.exceptions.RequestException as e:
+            raise Exception(f"Failed to create secret: {e}") from e
 
-    def fetch(self, secret_id: str, password: str) -> str:
+    def fetch(self, secret_id: str, password: str) -> Optional[str]:
         """Fetch secret from Yopass
 
         Args:
@@ -152,7 +156,10 @@ class Yopass:
             password (str): password
 
         Returns:
-            str: secret
+            str: secret or None if secret not found
+
+        Throws:
+            Exception: if secret cannot be fetched or decrypted
         """
         headers = {
             "Accept": "application/json",
@@ -164,13 +171,15 @@ class Yopass:
                 headers=headers,
                 timeout=self.timeout,
             )
+            if response.status_code == 404:
+                return None
             response.raise_for_status()
-        except requests.exceptions.RequestException as _:
-            return ""
+        except requests.exceptions.RequestException as e:
+            raise Exception(f"Failed to fetch secret: {e}") from e
         try:
             secret = pgpy.PGPMessage.from_blob(
                 response.json().get("message", "")
             ).decrypt(passphrase=password)
             return secret.message
-        except pgpy.errors.PGPDecryptionError as _:
-            return ""
+        except pgpy.errors.PGPDecryptionError as e:
+            raise Exception(f"Failed to decrypt secret: {e}") from e
